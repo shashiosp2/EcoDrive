@@ -1,0 +1,6 @@
+{
+  "name": "EcoDrive",
+  "description": "Local-only driving tracker with rash-driving beep alerts, SQLite trip storage with export/import, and post-drive eco-friendly coaching tips.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

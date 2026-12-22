@@ -1,0 +1,126 @@
+{
+  "entities": {
+    "DriveSession": {
+      "title": "DriveSession",
+      "description": "A recorded driving trip with telemetry metrics, rash-driving event counts, eco score, and AI eco-coaching tips.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid."
+        },
+        "startedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the drive began."
+        },
+        "durationSec": {
+          "type": "integer",
+          "description": "Total duration of the drive in seconds."
+        },
+        "distanceKm": {
+          "type": "number",
+          "description": "Estimated distance traveled in kilometers."
+        },
+        "avgSpeedKmh": {
+          "type": "number",
+          "description": "Average speed in km/h."
+        },
+        "maxSpeedKmh": {
+          "type": "number",
+          "description": "Peak speed in km/h."
+        },
+        "ecoScore": {
+          "type": "integer",
+          "description": "Eco-driving smoothness score from 0 to 100."
+        },
+        "harshAccelCount": {
+          "type": "integer",
+          "description": "Number of harsh acceleration alerts triggered."
+        },
+        "harshBrakeCount": {
+          "type": "integer",
+          "description": "Number of hard braking alerts triggered."
+        },
+        "sharpTurnCount": {
+          "type": "integer",
+          "description": "Number of sharp cornering alerts triggered."
+        },
+        "peakAccelG": {
+          "type": "number",
+          "description": "Peak longitudinal acceleration force in G."
+        },
+        "peakBrakeG": {
+          "type": "number",
+          "description": "Peak longitudinal braking force in G."
+        },
+        "peakLateralG": {
+          "type": "number",
+          "description": "Peak lateral cornering force in G."
+        },
+        "sensorSource": {
+          "type": "string",
+          "enum": ["GPS_AND_SENSORS", "SENSORS"],
+          "description": "Source of telemetry captured during the trip."
+        },
+        "events": {
+          "type": "array",
+          "description": "Bounded list (max 50) of individual rash driving events."
+        },
+        "coachingSummary": {
+          "type": "string",
+          "description": "Optional AI-generated summary feedback after the drive."
+        },
+        "coachingHighlight": {
+          "type": "string",
+          "description": "Optional short highlight of what went well during the drive."
+        },
+        "coachingTips": {
+          "type": "array",
+          "description": "Bounded list (max 8) of eco-friendly driving tips tailored to the trip."
+        },
+        "estimatedFuelSavedPct": {
+          "type": "number",
+          "description": "Optional estimated percentage of fuel/energy saved by applying tips."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "startedAtMs",
+        "durationSec",
+        "distanceKm",
+        "avgSpeedKmh",
+        "maxSpeedKmh",
+        "ecoScore",
+        "harshAccelCount",
+        "harshBrakeCount",
+        "sharpTurnCount",
+        "peakAccelG",
+        "peakBrakeG",
+        "peakLateralG",
+        "sensorSource",
+        "events",
+        "coachingTips",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/drives/{driveId}": {
+      "schema": {
+        "$ref": "#/entities/DriveSession"
+      },
+      "description": "Per-user driving trip records, isolated strictly by owner UID."
+    }
+  }
+}

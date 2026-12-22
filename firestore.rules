@@ -1,0 +1,99 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDriveSession(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.startedAtMs is int && data.startedAtMs > 0 &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
+             isNumber(data.distanceKm) && data.distanceKm >= 0 && data.distanceKm <= 5000 &&
+             isNumber(data.avgSpeedKmh) && data.avgSpeedKmh >= 0 && data.avgSpeedKmh <= 350 &&
+             isNumber(data.maxSpeedKmh) && data.maxSpeedKmh >= 0 && data.maxSpeedKmh <= 350 &&
+             data.ecoScore is int && data.ecoScore >= 0 && data.ecoScore <= 100 &&
+             data.harshAccelCount is int && data.harshAccelCount >= 0 && data.harshAccelCount <= 1000 &&
+             data.harshBrakeCount is int && data.harshBrakeCount >= 0 && data.harshBrakeCount <= 1000 &&
+             data.sharpTurnCount is int && data.sharpTurnCount >= 0 && data.sharpTurnCount <= 1000 &&
+             isNumber(data.peakAccelG) && data.peakAccelG >= 0 && data.peakAccelG <= 10 &&
+             isNumber(data.peakBrakeG) && data.peakBrakeG >= 0 && data.peakBrakeG <= 10 &&
+             isNumber(data.peakLateralG) && data.peakLateralG >= 0 && data.peakLateralG <= 10 &&
+             data.sensorSource is string && data.sensorSource in ['GPS_AND_SENSORS', 'SENSORS'] &&
+             data.events is list && data.events.size() <= 50 &&
+             (data.events.size() == 0 || data.events[0] is map) &&
+             data.coachingTips is list && data.coachingTips.size() <= 8 &&
+             (data.coachingTips.size() == 0 || (data.coachingTips[0] is string && data.coachingTips[0].size() <= 500)) &&
+             (!('coachingSummary' in data) || (data.coachingSummary is string && data.coachingSummary.size() <= 1200)) &&
+             (!('coachingHighlight' in data) || (data.coachingHighlight is string && data.coachingHighlight.size() <= 400)) &&
+             (!('estimatedFuelSavedPct' in data) || (isNumber(data.estimatedFuelSavedPct) && data.estimatedFuelSavedPct >= 0 && data.estimatedFuelSavedPct <= 50)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/drives/{driveId} {
+      allow get: if isOwner(userId) && isValidId(driveId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(driveId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'startedAtMs', 'durationSec', 'distanceKm',
+                         'avgSpeedKmh', 'maxSpeedKmh', 'ecoScore',
+                         'harshAccelCount', 'harshBrakeCount', 'sharpTurnCount',
+                         'peakAccelG', 'peakBrakeG', 'peakLateralG',
+                         'sensorSource', 'events', 'coachingTips',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'startedAtMs', 'durationSec', 'distanceKm',
+                         'avgSpeedKmh', 'maxSpeedKmh', 'ecoScore',
+                         'harshAccelCount', 'harshBrakeCount', 'sharpTurnCount',
+                         'peakAccelG', 'peakBrakeG', 'peakLateralG',
+                         'sensorSource', 'events', 'coachingTips',
+                         'coachingSummary', 'coachingHighlight', 'estimatedFuelSavedPct',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDriveSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(driveId) &&
+                       isValidDriveSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'coachingSummary', 'coachingHighlight', 'coachingTips',
+                         'estimatedFuelSavedPct', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(driveId);
+    }
+  }
+}

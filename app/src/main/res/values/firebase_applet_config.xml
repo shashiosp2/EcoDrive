@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-ecodrive-70094405-2bdd-4279-827e-b4af2a23157a</string>
+    <string name="recaptcha_site_key" translatable="false">6Le5YU4uAAAAAH-pNl5eHOU4NNmSwwt2yEsvcA7I</string>
+</resources>
