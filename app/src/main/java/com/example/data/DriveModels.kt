@@ -92,7 +92,8 @@ data class DrivePreferences(
     val accelThresholdMs2: Float = SensitivityPreset.BALANCED.accelThresholdMs2,
     val brakeThresholdMs2: Float = SensitivityPreset.BALANCED.brakeThresholdMs2,
     val turnThresholdG: Float = SensitivityPreset.BALANCED.turnThresholdG,
-    val useMph: Boolean = false
+    val useMph: Boolean = false,
+    val bumpFilterEnabled: Boolean = true
 ) {
     val activePreset: SensitivityPreset?
         get() = SensitivityPreset.entries.firstOrNull {

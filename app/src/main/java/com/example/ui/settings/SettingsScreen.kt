@@ -329,6 +329,16 @@ fun SettingsScreen(
                     )
 
                     ToggleRow(
+                        title = "Ignore Road Bumps",
+                        subtitle = "Filters potholes, speed bumps, and vertical jolts from triggering turn alerts",
+                        checked = preferences.bumpFilterEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdatePreferences { it.copy(bumpFilterEnabled = enabled) }
+                        },
+                        testTag = "switch_bump_filter"
+                    )
+
+                    ToggleRow(
                         title = "Use Imperial Units (mph / mi)",
                         subtitle = if (preferences.useMph) "Showing mph and miles" else "Showing km/h and kilometers",
                         checked = preferences.useMph,

@@ -47,10 +47,14 @@ class DriveTelemetryEngine(
 
     private val linearAccelSensor: Sensor? =
         sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    private val gravitySensor: Sensor? =
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val accelerometerSensor: Sensor? =
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroscopeSensor: Sensor? =
         sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+
+    private val motionFilter = BumpResistantMotionFilter()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var timerJob: Job? = null
@@ -65,22 +69,14 @@ class DriveTelemetryEngine(
     )
     val state: StateFlow<LiveTelemetryState> = _state.asStateFlow()
 
-    // Gravity estimation for fallback when TYPE_LINEAR_ACCELERATION is unavailable
-    private val gravity = FloatArray(3)
+    // Gravity vector (from TYPE_GRAVITY when available, or low-pass TYPE_ACCELEROMETER fallback)
+    private val gravityVec = floatArrayOf(0f, 0f, BumpResistantMotionFilter.GRAVITY_MS2)
     private var gravityInitialized = false
 
-    // Calibration baseline for smooth zeroing across phone mounts
-    private var baselineAx = 0f
-    private var baselineAy = 0f
-    private var calibrationSamples = 0
-    private var calibrationSumX = 0f
-    private var calibrationSumY = 0f
-    private var calibrationStartMs = 0L
+    // Full 3D gyroscope vector (rad/s) for gravity-aligned yaw computation
+    private val gyroVec = floatArrayOf(0f, 0f, 0f)
 
-    // Low-pass smoothed acceleration (m/s^2)
-    private var smoothedLongMs2 = 0f
-    private var smoothedLatMs2 = 0f
-    private var latestYawRateRadS = 0f
+    private var calibrationStartMs = 0L
 
     // Tracking accumulators
     private var lastLocation: Location? = null
@@ -128,15 +124,11 @@ class DriveTelemetryEngine(
         speedSumKmh = 0.0
         speedSamples = 0
         gravityInitialized = false
-        smoothedLongMs2 = 0f
-        smoothedLatMs2 = 0f
-        latestYawRateRadS = 0f
-        baselineAx = 0f
-        baselineAy = 0f
-        calibrationSamples = 0
-        calibrationSumX = 0f
-        calibrationSumY = 0f
+        gyroVec[0] = 0f
+        gyroVec[1] = 0f
+        gyroVec[2] = 0f
         calibrationStartMs = now
+        motionFilter.reset()
 
         val gpsEnabled = try {
             locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
@@ -217,6 +209,9 @@ class DriveTelemetryEngine(
         accelToUse?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
+        gravitySensor?.let {
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
         gyroscopeSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
@@ -257,9 +252,8 @@ class DriveTelemetryEngine(
                     val newElapsed = current.elapsedSec + 1L
                     val calibrationDone = current.calibrating &&
                         (System.currentTimeMillis() - calibrationStartMs) >= CALIBRATION_MS
-                    if (calibrationDone && calibrationSamples > 0) {
-                        baselineAx = calibrationSumX / calibrationSamples
-                        baselineAy = calibrationSumY / calibrationSamples
+                    if (calibrationDone) {
+                        motionFilter.finishCalibration()
                     }
                     // Slowly recover eco score (+1 every 30 smooth seconds) up to 100
                     val smoothBonus = if (current.activeAlert == null && newElapsed % 30L == 0L) 1 else 0
@@ -277,124 +271,123 @@ class DriveTelemetryEngine(
         if (event == null || !_state.value.tracking) return
 
         when (event.sensor.type) {
+            Sensor.TYPE_GRAVITY -> {
+                gravityVec[0] = event.values[0]
+                gravityVec[1] = event.values[1]
+                gravityVec[2] = event.values[2]
+                gravityInitialized = true
+            }
             Sensor.TYPE_LINEAR_ACCELERATION -> {
                 processLinearAcceleration(event.values[0], event.values[1], event.values[2])
             }
             Sensor.TYPE_ACCELEROMETER -> {
-                if (linearAccelSensor != null) return
-                if (!gravityInitialized) {
-                    gravity[0] = event.values[0]
-                    gravity[1] = event.values[1]
-                    gravity[2] = event.values[2]
-                    gravityInitialized = true
-                    return
+                if (gravitySensor == null) {
+                    if (!gravityInitialized) {
+                        gravityVec[0] = event.values[0]
+                        gravityVec[1] = event.values[1]
+                        gravityVec[2] = event.values[2]
+                        gravityInitialized = true
+                    } else {
+                        val alpha = 0.88f
+                        gravityVec[0] = alpha * gravityVec[0] + (1f - alpha) * event.values[0]
+                        gravityVec[1] = alpha * gravityVec[1] + (1f - alpha) * event.values[1]
+                        gravityVec[2] = alpha * gravityVec[2] + (1f - alpha) * event.values[2]
+                    }
                 }
-                val alpha = 0.85f
-                gravity[0] = alpha * gravity[0] + (1 - alpha) * event.values[0]
-                gravity[1] = alpha * gravity[1] + (1 - alpha) * event.values[1]
-                gravity[2] = alpha * gravity[2] + (1 - alpha) * event.values[2]
-
-                val lx = event.values[0] - gravity[0]
-                val ly = event.values[1] - gravity[1]
-                val lz = event.values[2] - gravity[2]
-                processLinearAcceleration(lx, ly, lz)
+                if (linearAccelSensor == null) {
+                    val lx = event.values[0] - gravityVec[0]
+                    val ly = event.values[1] - gravityVec[1]
+                    val lz = event.values[2] - gravityVec[2]
+                    processLinearAcceleration(lx, ly, lz)
+                }
             }
             Sensor.TYPE_GYROSCOPE -> {
-                latestYawRateRadS = abs(event.values[2])
+                gyroVec[0] = event.values[0]
+                gyroVec[1] = event.values[1]
+                gyroVec[2] = event.values[2]
             }
         }
     }
 
     private fun processLinearAcceleration(rawX: Float, rawY: Float, rawZ: Float) {
-        // Remap horizontal plane by DisplayManager rotation (API 24-37+ safe)
-        val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        val (rx, ry) = when (rotation) {
-            Surface.ROTATION_90 -> -rawY to rawX
-            Surface.ROTATION_180 -> -rawX to -rawY
-            Surface.ROTATION_270 -> rawY to -rawX
-            else -> rawX to rawY
-        }
-
         val current = _state.value
-        if (current.calibrating) {
-            calibrationSumX += rx
-            calibrationSumY += ry
-            calibrationSamples++
-            return
+        val nowMs = System.currentTimeMillis()
+        val rotationDegrees = when (displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
         }
 
-        // Combine Z gently when mounted upright vs flat in console
-        val adjX = rx - baselineAx
-        val adjY = (ry - baselineAy) + (rawZ * 0.25f)
+        val prefs = preferencesProvider()
+        val output = motionFilter.processSample(
+            nowMs = nowMs,
+            calibrating = current.calibrating,
+            linearX = rawX,
+            linearY = rawY,
+            linearZ = rawZ,
+            gravityX = gravityVec[0],
+            gravityY = gravityVec[1],
+            gravityZ = gravityVec[2],
+            gyroX = gyroVec[0],
+            gyroY = gyroVec[1],
+            gyroZ = gyroVec[2],
+            hasGyroscope = gyroscopeSensor != null,
+            displayRotationDegrees = rotationDegrees,
+            speedKmh = current.speedKmh,
+            prefs = prefs
+        )
 
-        val filter = 0.28f
-        smoothedLatMs2 = smoothedLatMs2 * (1f - filter) + adjX * filter
-        smoothedLongMs2 = smoothedLongMs2 * (1f - filter) + adjY * filter
+        if (current.calibrating) return
 
-        val longG = (smoothedLongMs2 / GRAVITY_MS2).coerceIn(-1.5f, 1.5f)
-        val latG = (smoothedLatMs2 / GRAVITY_MS2).coerceIn(-1.5f, 1.5f)
-
-        val peakAccelG = maxOf(current.peakAccelG, if (longG > 0f) longG.toDouble() else 0.0)
-        val peakBrakeG = maxOf(current.peakBrakeG, if (longG < 0f) abs(longG.toDouble()) else 0.0)
-        val peakLatG = maxOf(current.peakLateralG, abs(latG.toDouble()))
+        val peakAccelG = maxOf(
+            current.peakAccelG,
+            if (output.longitudinalG > 0f) output.longitudinalG.toDouble() else 0.0
+        )
+        val peakBrakeG = maxOf(
+            current.peakBrakeG,
+            if (output.longitudinalG < 0f) abs(output.longitudinalG.toDouble()) else 0.0
+        )
+        val peakLatG = maxOf(current.peakLateralG, abs(output.lateralG.toDouble()))
 
         _state.update {
             it.copy(
-                longitudinalG = longG,
-                lateralG = latG,
+                longitudinalG = output.longitudinalG,
+                lateralG = output.lateralG,
                 peakAccelG = peakAccelG,
                 peakBrakeG = peakBrakeG,
                 peakLateralG = peakLatG
             )
         }
 
-        evaluateRashThresholds(smoothedLongMs2, abs(smoothedLatMs2), abs(longG), abs(latG))
+        val eventType = output.triggeredEvent ?: return
+        dispatchAlertIfReady(
+            nowMs = nowMs,
+            eventType = eventType,
+            intensityG = output.triggeredIntensityG,
+            prefs = prefs
+        )
     }
 
-    private fun evaluateRashThresholds(
-        longMs2: Float,
-        absLatMs2: Float,
-        absLongG: Float,
-        absLatG: Float
+    private fun dispatchAlertIfReady(
+        nowMs: Long,
+        eventType: RashEventType,
+        intensityG: Double,
+        prefs: DrivePreferences
     ) {
-        val now = System.currentTimeMillis()
-        if (now - lastAnyAlertMs < GLOBAL_COOLDOWN_MS) return
-
-        val prefs = preferencesProvider()
-        val speedKmh = _state.value.speedKmh
-        val speedMs = (speedKmh / 3.6).toFloat()
-
-        // Detect sharp cornering from lateral G OR gyro yaw rate when moving (or high lateral force)
-        val effectiveLatG = if (speedMs > 4f && latestYawRateRadS > 0.25f) {
-            maxOf(absLatG, ((speedMs * latestYawRateRadS) / GRAVITY_MS2))
-        } else {
-            absLatG
-        }
-
-        val triggered: Pair<RashEventType, Double>? = when {
-            longMs2 > prefs.accelThresholdMs2 && abs(longMs2) >= absLatMs2 ->
-                RashEventType.HARSH_ACCEL to absLongG.toDouble()
-            longMs2 < -prefs.brakeThresholdMs2 && abs(longMs2) >= absLatMs2 ->
-                RashEventType.HARSH_BRAKE to absLongG.toDouble()
-            effectiveLatG > prefs.turnThresholdG ->
-                RashEventType.SHARP_TURN to effectiveLatG.toDouble()
-            else -> null
-        }
-
-        if (triggered == null) return
-        val (eventType, intensityG) = triggered
+        if (nowMs - lastAnyAlertMs < GLOBAL_COOLDOWN_MS) return
         val lastSameType = lastAlertByTypeMs[eventType] ?: 0L
-        if (now - lastSameType < SAME_TYPE_COOLDOWN_MS) return
+        if (nowMs - lastSameType < SAME_TYPE_COOLDOWN_MS) return
 
-        lastAnyAlertMs = now
-        lastAlertByTypeMs[eventType] = now
+        lastAnyAlertMs = nowMs
+        lastAlertByTypeMs[eventType] = nowMs
 
-        val offsetSec = _state.value.elapsedSec
+        val current = _state.value
         val record = DriveEventRecord(
             type = eventType.name,
             intensityG = intensityG.coerceIn(0.0, 5.0),
-            speedKmh = speedKmh,
-            offsetSec = offsetSec
+            speedKmh = current.speedKmh,
+            offsetSec = current.elapsedSec
         )
         if (recordedEvents.size < 50) {
             recordedEvents.add(0, record)
@@ -406,12 +399,12 @@ class DriveTelemetryEngine(
             RashEventType.SHARP_TURN -> if (intensityG > 0.55) 8 else 5
         }
 
-        _state.update { current ->
-            current.copy(
-                harshAccelCount = current.harshAccelCount + if (eventType == RashEventType.HARSH_ACCEL) 1 else 0,
-                harshBrakeCount = current.harshBrakeCount + if (eventType == RashEventType.HARSH_BRAKE) 1 else 0,
-                sharpTurnCount = current.sharpTurnCount + if (eventType == RashEventType.SHARP_TURN) 1 else 0,
-                ecoScore = (current.ecoScore - penalty).coerceIn(0, 100),
+        _state.update { stateNow ->
+            stateNow.copy(
+                harshAccelCount = stateNow.harshAccelCount + if (eventType == RashEventType.HARSH_ACCEL) 1 else 0,
+                harshBrakeCount = stateNow.harshBrakeCount + if (eventType == RashEventType.HARSH_BRAKE) 1 else 0,
+                sharpTurnCount = stateNow.sharpTurnCount + if (eventType == RashEventType.SHARP_TURN) 1 else 0,
+                ecoScore = (stateNow.ecoScore - penalty).coerceIn(0, 100),
                 activeAlert = eventType,
                 activeAlertIntensityG = intensityG,
                 recentEvents = recordedEvents.toList()
@@ -478,7 +471,6 @@ class DriveTelemetryEngine(
     }
 
     companion object {
-        private const val GRAVITY_MS2 = 9.80665f
         private const val CALIBRATION_MS = 1100L
         private const val GLOBAL_COOLDOWN_MS = 2200L
         private const val SAME_TYPE_COOLDOWN_MS = 3800L

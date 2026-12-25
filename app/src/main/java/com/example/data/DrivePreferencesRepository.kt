@@ -34,7 +34,8 @@ class DrivePreferencesRepository(context: Context) {
                 KEY_TURN_THRESHOLD,
                 SensitivityPreset.BALANCED.turnThresholdG
             ).coerceIn(0.18f, 0.70f),
-            useMph = prefs.getBoolean(KEY_USE_MPH, false)
+            useMph = prefs.getBoolean(KEY_USE_MPH, false),
+            bumpFilterEnabled = prefs.getBoolean(KEY_BUMP_FILTER_ENABLED, true)
         )
     }
 
@@ -50,6 +51,7 @@ class DrivePreferencesRepository(context: Context) {
             .putFloat(KEY_BRAKE_THRESHOLD, updated.brakeThresholdMs2)
             .putFloat(KEY_TURN_THRESHOLD, updated.turnThresholdG)
             .putBoolean(KEY_USE_MPH, updated.useMph)
+            .putBoolean(KEY_BUMP_FILTER_ENABLED, updated.bumpFilterEnabled)
             .apply()
     }
 
@@ -63,5 +65,6 @@ class DrivePreferencesRepository(context: Context) {
         const val KEY_BRAKE_THRESHOLD = "brake_threshold_ms2"
         const val KEY_TURN_THRESHOLD = "turn_threshold_g"
         const val KEY_USE_MPH = "use_mph"
+        const val KEY_BUMP_FILTER_ENABLED = "bump_filter_enabled"
     }
 }
